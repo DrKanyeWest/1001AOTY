@@ -1,0 +1,932 @@
+// ==UserScript==
+// @name         1001 Albums History -> AOTY Score & Link
+// @namespace    local.1001albums.aoty.history
+// @version      3.9
+// @match        https://1001albumsgenerator.com/*
+// @grant        GM_xmlhttpRequest
+// @connect      www.albumoftheyear.org
+// ==/UserScript==
+
+(function () {
+  "use strict";
+
+  const DEBUG = false;
+  const CACHE_KEY = "aoty_1001_cache_v10";
+
+  // URLs known to be wrong matches (EP / single / music video / unrelated / spam).
+  // Evicted from cache on startup and skipped during search.
+  const BLOCKED_URLS = new Set([
+    "https://www.albumoftheyear.org/album/1931386-the-mamas-the-papas-if-you-can-believe-your-eyes-and-ears.php",
+    "https://www.albumoftheyear.org/album/2109420-greyson-beats-h-e-ar-t-b-r-o-k-e-n-g-a-r-r-y-w-a-v-e-v-o-l-1.php",
+    "https://www.albumoftheyear.org/album/1789700-nirvana-mtv-unplugged-in-new-york.php",
+    "https://www.albumoftheyear.org/album/1622959-missy-elliott-the-rain-supa-dupa-fly.php",
+  ]);
+
+  // Exact overrides: "normalized artist|||normalized album": { url, score? }
+  const MANUAL_OVERRIDES = {
+    "the doors|||l a woman": {
+      url: "https://www.albumoftheyear.org/album/7768-the-doors-la-woman.php",
+    },
+    "the doors|||la woman": {
+      url: "https://www.albumoftheyear.org/album/7768-the-doors-la-woman.php",
+    },
+    "the doors|||lawoman": {
+      url: "https://www.albumoftheyear.org/album/7768-the-doors-la-woman.php",
+    },
+    "sonic youth|||e v o l": {
+      url: "https://www.albumoftheyear.org/album/6427-sonic-youth-evol.php",
+    },
+    "sonic youth|||evol": {
+      url: "https://www.albumoftheyear.org/album/6427-sonic-youth-evol.php",
+    },
+    "ll cool j|||mama said knock you out": {
+      url: "https://www.albumoftheyear.org/album/8438-ll-cool-j-mama-said-knock-you-out.php",
+    },
+    "the mars volta|||deloused in the comatorium": {
+      url: "https://www.albumoftheyear.org/album/1244-the-mars-volta-de-loused-in-the-comatorium.php",
+    },
+    "the mars volta|||de loused in the comatorium": {
+      url: "https://www.albumoftheyear.org/album/1244-the-mars-volta-de-loused-in-the-comatorium.php",
+    },
+    "ella fitzgerald|||the gershwin songbook": {
+      url: "https://www.albumoftheyear.org/album/66206-ella-fitzgerald-ella-fitzgerald-sings-the-george-and-ira-gershwin-song-book.php",
+    },
+    "frank sinatra|||francis albert sinatra antonio carlos jobim": {
+      url: "https://www.albumoftheyear.org/album/43101-frank-sinatra-francis-albert-sinatra-antonio-carlos-jobim.php",
+    },
+    "small faces|||ogden s nut gone flake": {
+      url: "https://www.albumoftheyear.org/album/29420-small-faces-ogdens-nut-gone-flake.php",
+    },
+    "small faces|||ogdens nut gone flake": {
+      url: "https://www.albumoftheyear.org/album/29420-small-faces-ogdens-nut-gone-flake.php",
+    },
+    "mc5|||kick out the jams live": {
+      url: "https://www.albumoftheyear.org/album/7012-mc5-kick-out-the-jams.php",
+    },
+    "mc5|||kick out the jams": {
+      url: "https://www.albumoftheyear.org/album/7012-mc5-kick-out-the-jams.php",
+    },
+    "lynyrd skynyrd|||pronounced leh nerd skin nerd": {
+      url: "https://www.albumoftheyear.org/album/7509-lynyrd-skynyrd-pronounced-leh-nerd-skin-nerd.php",
+    },
+    "peter gabriel|||peter gabriel three": {
+      url: "https://www.albumoftheyear.org/album/14898-peter-gabriel-peter-gabriel.php",
+    },
+    "peter gabriel|||peter gabriel 3": {
+      url: "https://www.albumoftheyear.org/album/14898-peter-gabriel-peter-gabriel.php",
+    },
+    "motorhead|||no sleep til hammersmith live": {
+      url: "https://www.albumoftheyear.org/album/10512-motorhead-no-sleep-til-hammersmith.php",
+    },
+    "motorhead|||no sleep til hammersmith": {
+      url: "https://www.albumoftheyear.org/album/10512-motorhead-no-sleep-til-hammersmith.php",
+    },
+    "ministry|||ke a h psalm sixty nine": {
+      url: "https://www.albumoftheyear.org/album/7841-ministry--psalm-69-the-way-to-succeed-and-the-way-to-suck-eggs.php",
+    },
+    "ministry|||ke a h psalm 69": {
+      url: "https://www.albumoftheyear.org/album/7841-ministry--psalm-69-the-way-to-succeed-and-the-way-to-suck-eggs.php",
+    },
+    "shack|||hms fable": {
+      url: "https://www.albumoftheyear.org/album/10769-shack-hms-fable.php",
+    },
+    "metallica|||s m": {
+      url: "https://www.albumoftheyear.org/album/5566-metallica-sm.php",
+    },
+    "metallica|||sm": {
+      url: "https://www.albumoftheyear.org/album/5566-metallica-sm.php",
+    },
+    "janet jackson|||the velvet rope": {
+      url: "https://www.albumoftheyear.org/album/18834-janet-the-velvet-rope.php",
+    },
+    "sheena ringo|||kalk samen kuri no hana": {
+      url: "https://www.albumoftheyear.org/album/68513--ringo-sheena--kalk-samen-chestnut-flower.php",
+    },
+    "the blues brothers|||the blues brothers original motion picture soundtrack": {
+      url: "https://www.albumoftheyear.org/album/122600-the-blues-brothers-the-blues-brothers-original-soundtrack-recording.php",
+    },
+    "mew|||frengers not quite friends but not quite strangers": {
+      url: "https://www.albumoftheyear.org/album/10254-mew-frengers.php",
+    },
+    "vangelis|||blade runner": {
+      url: "https://www.albumoftheyear.org/album/49986-vangelis-blade-runner-original-score-from-the-motion-picture.php",
+    },
+    "boy azooga|||one two kung fu": {
+      url: "https://www.albumoftheyear.org/album/102339-boy-azooga-one-two-kung-fu.php",
+    },
+    "boy azooga|||1 2 kung fu": {
+      url: "https://www.albumoftheyear.org/album/102339-boy-azooga-one-two-kung-fu.php",
+    },
+    "louis armstrong|||the best of the hot five hot seven recordings": {
+      url: "https://www.albumoftheyear.org/album/1512090-louis-armstrong-the-best-of-the-hot-five-and-hot-seven-recordings.php",
+    },
+    "louis armstrong|||the best of the hot five and hot seven recordings": {
+      url: "https://www.albumoftheyear.org/album/1512090-louis-armstrong-the-best-of-the-hot-five-and-hot-seven-recordings.php",
+    },
+    "crass|||the feeding of the five thousand": {
+      url: "https://www.albumoftheyear.org/album/55270-crass-the-feeding-of-the-five-thousand.php",
+    },
+  };
+
+  const cache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+  const queue = [];
+  const queuedKeys = new Set();
+  const retriedMissingKeys = new Set();
+  let isFetching = false;
+  let statusEl = null;
+  let scoreHeaderEl = null;
+  let footerNoteEl = null;
+  let sortMode = "default"; // "default" | "desc" | "asc"
+  const originalOrder = new WeakMap();
+
+  function log(...args) {
+    if (DEBUG) console.log("[1001->AOTY]", ...args);
+  }
+
+  function saveCache() {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+    updateStatusBar();
+  }
+
+  function normalizeUrl(url) {
+    return (url || "").split("?")[0].replace(/\/+$/, "").toLowerCase();
+  }
+
+  function isBlockedUrl(url) {
+    if (!url) return false;
+    const clean = normalizeUrl(url);
+    for (const blocked of BLOCKED_URLS) {
+      if (clean === normalizeUrl(blocked)) return true;
+    }
+    return false;
+  }
+
+  function cleanLabel(raw) {
+    return (raw || "")
+      .replace(/\(opens in new tab\)/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function normalizeNumberWords(str) {
+    return str
+      .replace(/\bvol\.?\b/g, "volume")
+      .replace(/\b1\b/g, "one")
+      .replace(/\b2\b/g, "two")
+      .replace(/\b3\b/g, "three")
+      .replace(/\b4\b/g, "four")
+      .replace(/\b5\b/g, "five")
+      .replace(/\b6\b/g, "six")
+      .replace(/\b7\b/g, "seven")
+      .replace(/\b8\b/g, "eight")
+      .replace(/\b9\b/g, "nine")
+      .replace(/\b10\b/g, "ten");
+  }
+
+  function normalizeText(raw) {
+    const base = cleanLabel(raw)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return normalizeNumberWords(base)
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function compactText(raw) {
+    return normalizeText(raw).replace(/\s+/g, "");
+  }
+
+  function getOverride(artist, album) {
+    const normKey = `${normalizeText(artist)}|||${normalizeText(album)}`;
+    if (MANUAL_OVERRIDES[normKey]) return MANUAL_OVERRIDES[normKey];
+    const compactKey = `${normalizeText(artist)}|||${compactText(album)}`;
+    if (MANUAL_OVERRIDES[compactKey]) return MANUAL_OVERRIDES[compactKey];
+    return null;
+  }
+
+  function purgeBlockedAndMismatchedOverrides() {
+    let removed = 0;
+    for (const [k, v] of Object.entries(cache)) {
+      if (isBlockedUrl(v?.url)) {
+        delete cache[k];
+        removed++;
+        continue;
+      }
+      const parts = k.split("|||");
+      if (parts.length >= 2) {
+        const override = getOverride(parts[0], parts[1]);
+        if (override?.url && normalizeUrl(v?.url) !== normalizeUrl(override.url)) {
+          delete cache[k];
+          removed++;
+        }
+      }
+    }
+    if (removed > 0) saveCache();
+    return removed;
+  }
+
+  purgeBlockedAndMismatchedOverrides();
+
+  function updateStatusBar() {
+    if (!statusEl) return;
+    const cachedCount = Object.keys(cache).length;
+    statusEl.textContent = `AOTY Cache: ${cachedCount} | Queue: ${queue.length}${isFetching ? " (fetching…)" : ""}`;
+  }
+
+  function stripVolumeSuffix(title) {
+    return cleanLabel(title)
+      .replace(/\b(?:vol\.?|volume)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b.*$/i, "")
+      .replace(/[,:\-\s]+$/, "")
+      .trim();
+  }
+
+  function stripSubtitleAndEdition(title) {
+    return cleanLabel(title)
+      .split(":")[0]
+      .replace(/\b(?:original\s+motion\s+picture\s+soundtrack|motion\s+picture\s+soundtrack|soundtrack|deluxe\s+edition|remastered)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function getPrimaryArtistFromRow(row, artistIdx) {
+    const attrArtist = row.getAttribute("data-artist");
+    if (attrArtist) {
+      const splitAttr = attrArtist.split(/\s*(?:,|&|\/|\+|;|\band\b|\bwith\b|\bfeat\.?|\bft\.?)\s*/i)[0];
+      const cleanedAttr = cleanLabel(splitAttr);
+      if (cleanedAttr) return cleanedAttr;
+    }
+
+    const cell = row.children[artistIdx];
+    if (!cell) return "";
+
+    let rawFirst = "";
+    if (cell.children && cell.children.length > 0) {
+      for (const child of cell.children) {
+        const t = cleanLabel(child.textContent);
+        if (t && !/^\d+(\.\d+)?$/.test(t)) {
+          rawFirst = t;
+          break;
+        }
+      }
+    }
+
+    if (!rawFirst) {
+      rawFirst = cleanLabel((cell.innerText || cell.textContent || "").split(/\r?\n/)[0]);
+    }
+
+    const splitSingle = rawFirst
+      .split(/\s+(?:&|and|with|feat\.?|ft\.?|vs\.?|\/)\s+/i)[0];
+
+    return cleanLabel(splitSingle);
+  }
+
+  function getAlbumTitleFromRow(row, albumIdx) {
+    const attrAlbum = row.getAttribute("data-album");
+    if (attrAlbum && cleanLabel(attrAlbum)) return cleanLabel(attrAlbum);
+
+    const cell = row.children[albumIdx];
+    if (!cell) return "";
+    const clone = cell.cloneNode(true);
+    clone
+      .querySelectorAll(".sr-only, .visually-hidden, [aria-hidden='true']")
+      .forEach((n) => n.remove());
+    return cleanLabel(clone.textContent);
+  }
+
+  function extractReleaseYear(row) {
+    const attrYear =
+      row?.getAttribute("data-year") || row?.getAttribute("data-release-year");
+    if (attrYear && /\b(19|20)\d{2}\b/.test(attrYear)) {
+      return attrYear.match(/\b(19|20)\d{2}\b/)[0];
+    }
+    const text = row?.textContent || "";
+    const match = text.match(/\b(19\d{2}|20\d{2})\b/);
+    return match ? match[1] : "";
+  }
+
+  function makeKey(artist, album, year = "") {
+    return year
+      ? `${artist.toLowerCase()}|||${album.toLowerCase()}|||${year}`
+      : `${artist.toLowerCase()}|||${album.toLowerCase()}`;
+  }
+
+  function searchUrl(artist, album) {
+    const q = encodeURIComponent(`${cleanLabel(artist)} ${cleanLabel(album)}`.trim());
+    return `https://www.albumoftheyear.org/search/?q=${q}`;
+  }
+
+  function gmGet(url) {
+    return new Promise((resolve) => {
+      if (typeof GM_xmlhttpRequest !== "function") {
+        log("GM_xmlhttpRequest unavailable");
+        resolve(null);
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: "GET",
+        url,
+        headers: {
+          Accept: "text/html,application/xhtml+xml",
+          "User-Agent": navigator.userAgent,
+        },
+        onload: (res) => {
+          if (res.status === 200 && res.responseText) {
+            resolve(res.responseText);
+          } else {
+            resolve(null);
+          }
+        },
+        onerror: () => resolve(null),
+      });
+    });
+  }
+
+  function parseAlbumPageScore(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const candidates = [
+      doc.querySelector(".albumUserScoreBox .albumUserScore a"),
+      doc.querySelector(".albumUserScore a"),
+      doc.querySelector(".albumUserScore"),
+      doc.querySelector('[class*="userScore"] a'),
+      doc.querySelector('[class*="userScore"]'),
+      doc.querySelector("[data-score]"),
+    ];
+
+    for (const el of candidates) {
+      if (!el) continue;
+      const raw = (el.getAttribute("data-score") || el.textContent || "").trim();
+      if (/^nr$/i.test(raw)) return "NR";
+      const match = raw.match(/^\d{1,3}(?:\.\d+)?/);
+      if (match) return match[0];
+    }
+    return "NR";
+  }
+
+  function parseAlbumPageFormat(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const text = (doc.body?.textContent || "").replace(/\s+/g, " ");
+    const m = text.match(
+      /\b(LP|EP|Single|Music Video|Video|Compilation|Live|Mixtape|Box Set)\s*\/\s*format\b/i
+    );
+    return m ? m[1].toLowerCase() : "";
+  }
+
+  function looksLikeSpacedLetterSlug(href) {
+    const slug = href.split("/").pop() || "";
+    const parts = slug.replace(/\.php$/i, "").split("-").slice(1);
+    if (parts.length < 6) return false;
+    const singleLetters = parts.filter((p) => p.length === 1).length;
+    return singleLetters / parts.length > 0.55;
+  }
+
+  function pickBestAlbumLink(searchDoc, targetArtist, targetAlbum, targetYear = "") {
+    if (!searchDoc) return null;
+
+    const candidates = Array.from(searchDoc.querySelectorAll('a[href*="/album/"]'));
+    if (candidates.length === 0) return null;
+
+    const normArtist = normalizeText(targetArtist);
+    const normAlbum = normalizeText(targetAlbum);
+    const compAlbum = compactText(targetAlbum);
+
+    let bestEl = null;
+    let bestScore = -Infinity;
+
+    candidates.forEach((el, idx) => {
+      const href = el.getAttribute("href") || "";
+      if (!href.includes("/album/")) return;
+
+      const fullHref = href.startsWith("http")
+        ? href
+        : `https://www.albumoftheyear.org${href}`;
+      if (isBlockedUrl(fullHref)) return;
+
+      const card =
+        el.closest(".albumBlock, .searchResult, .album, article, li") ||
+        el.parentElement?.closest("div") ||
+        el.parentElement;
+
+      const cardText = normalizeText(card ? card.textContent : el.textContent);
+      const linkText = normalizeText(el.textContent);
+      const compLinkText = compactText(el.textContent);
+
+      const artistEl = card?.querySelector(
+        '.artistTitle, .albumArtist, [class*="artist"], a[href*="/artist/"]'
+      );
+      const artistText = normalizeText(artistEl ? artistEl.textContent : "");
+
+      let score = 0;
+
+      if (looksLikeSpacedLetterSlug(href)) {
+        score -= 120;
+      }
+
+      score += linkText ? 15 : -15;
+
+      if (normAlbum) {
+        if (linkText === normAlbum || (compAlbum && compLinkText === compAlbum)) {
+          score += 120;
+        } else if (linkText && linkText.includes(normAlbum)) {
+          const extraWords =
+            linkText.split(" ").filter(Boolean).length -
+            normAlbum.split(" ").filter(Boolean).length;
+          score += 35 - Math.max(0, extraWords) * 12;
+        } else if (cardText.includes(normAlbum)) {
+          score += 15;
+        } else {
+          score -= 30;
+        }
+      }
+
+      if (normArtist) {
+        if (artistText === normArtist) {
+          score += 100;
+        } else if (artistText && artistText.includes(normArtist)) {
+          score += 65;
+        } else if (cardText.includes(normArtist)) {
+          score += 25;
+        } else {
+          score -= 35;
+        }
+      }
+
+      if (
+        normArtist &&
+        normAlbum &&
+        (linkText === normAlbum || (compAlbum && compLinkText === compAlbum)) &&
+        (artistText.includes(normArtist) || cardText.includes(normArtist))
+      ) {
+        score += 60;
+      }
+
+      const yearMatches = cardText.match(/\b(19\d{2}|20\d{2})\b/g) || [];
+      if (targetYear) {
+        if (yearMatches.includes(targetYear)) {
+          score += 40;
+        } else if (yearMatches.length > 0) {
+          score -= 35;
+        }
+      }
+
+      if (/\blp\b/.test(cardText)) score += 55;
+      if (/\bmusic video\b/.test(cardText) || /\bvideo\b/.test(cardText)) {
+        score -= 160;
+      }
+      if (/\bep\b/.test(cardText) || /\bep\b/.test(linkText) || /\/ep\//i.test(href)) {
+        score -= 90;
+      }
+      if (/\bsingle\b/.test(cardText) || /\/single\//i.test(href)) {
+        score -= 120;
+      }
+      if (
+        /\b(compilation|live|reissue|deluxe)\b/.test(cardText) &&
+        !/\b(compilation|live|reissue|deluxe|unplugged)\b/.test(normAlbum)
+      ) {
+        score -= 25;
+      }
+
+      score -= idx * 0.2;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = el;
+      }
+    });
+
+    return bestEl;
+  }
+
+  async function trySearchQuery(artistQuery, albumQuery, targetArtist, targetAlbum, year) {
+    const html = await gmGet(searchUrl(artistQuery, albumQuery));
+    if (!html) return null;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const candidates = doc.querySelectorAll('a[href*="/album/"]');
+    if (candidates.length === 0) return null;
+    return pickBestAlbumLink(doc, targetArtist, targetAlbum, year);
+  }
+
+  async function fetchAotyData(artist, album, year = "") {
+    const override = getOverride(artist, album);
+    if (override?.url) {
+      if (override.score) return { url: override.url, score: override.score };
+      const albumHtml = await gmGet(override.url);
+      const score = albumHtml ? parseAlbumPageScore(albumHtml) : "NR";
+      return { url: override.url, score };
+    }
+
+    const cleanArtist = cleanLabel(artist);
+    const cleanAlbum = cleanLabel(album);
+    const compactAlbum = cleanAlbum.replace(/\./g, "");
+    const shortAlbum = stripVolumeSuffix(cleanAlbum);
+    const trimmedAlbum = stripSubtitleAndEdition(cleanAlbum);
+
+    const queries = [[cleanArtist, cleanAlbum]];
+    if (compactAlbum && compactAlbum !== cleanAlbum) {
+      queries.push([cleanArtist, compactAlbum]);
+    }
+    if (trimmedAlbum && trimmedAlbum !== cleanAlbum) {
+      queries.push([cleanArtist, trimmedAlbum]);
+    }
+    queries.push(["", cleanAlbum]);
+    if (compactAlbum && compactAlbum !== cleanAlbum) {
+      queries.push(["", compactAlbum]);
+    }
+    if (shortAlbum && shortAlbum !== cleanAlbum) {
+      queries.push([cleanArtist, shortAlbum]);
+      queries.push(["", shortAlbum]);
+    }
+
+    let albumLinkEl = null;
+    for (let i = 0; i < queries.length; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 400));
+      const [qArtist, qAlbum] = queries[i];
+      albumLinkEl = await trySearchQuery(qArtist, qAlbum, cleanArtist, cleanAlbum, year);
+      if (albumLinkEl) break;
+    }
+
+    if (!albumLinkEl) return null;
+
+    const href = albumLinkEl.getAttribute("href");
+    const fullUrl = href.startsWith("http")
+      ? href
+      : `https://www.albumoftheyear.org${href}`;
+
+    if (isBlockedUrl(fullUrl)) return null;
+
+    await new Promise((r) => setTimeout(r, 400));
+
+    const albumHtml = await gmGet(fullUrl);
+    if (!albumHtml) return { url: fullUrl, score: "NR" };
+
+    const format = parseAlbumPageFormat(albumHtml);
+    if (format === "single" && !/\bsingle\b/i.test(cleanAlbum)) {
+      log("Rejected single match:", cleanArtist, "-", cleanAlbum, "->", fullUrl);
+      return null;
+    }
+    if (format === "music video" || format === "video") {
+      log("Rejected music video match:", cleanArtist, "-", cleanAlbum, "->", fullUrl);
+      return null;
+    }
+
+    const score = parseAlbumPageScore(albumHtml);
+    log("Matched:", cleanArtist, "-", cleanAlbum, year || "", "->", fullUrl, "| User Score:", score);
+    return { url: fullUrl, score };
+  }
+
+  function enqueueRow(row, artist, album, year = "") {
+    const key = makeKey(artist, album, year);
+    const override = getOverride(artist, album);
+
+    if (override?.url && (!cache[key] || normalizeUrl(cache[key].url) !== normalizeUrl(override.url))) {
+      delete cache[key];
+    }
+
+    if (cache[key] && !isBlockedUrl(cache[key].url)) {
+      const isFailedOrLegacyDash = cache[key].failed || cache[key].score === "—" || !cache[key].score;
+      if (isFailedOrLegacyDash && !retriedMissingKeys.has(key)) {
+        retriedMissingKeys.add(key);
+        delete cache[key];
+      } else {
+        if (cache[key].score === "—") {
+          cache[key].score = "NR";
+          saveCache();
+        }
+        updateRowCells(row, artist, album, cache[key], year);
+        return;
+      }
+    }
+    if (cache[key] && isBlockedUrl(cache[key].url)) {
+      delete cache[key];
+      saveCache();
+    }
+
+    updateRowCells(row, artist, album, null, year);
+    if (!queuedKeys.has(key)) {
+      queuedKeys.add(key);
+      queue.push({ key, artist, album, year, row });
+      updateStatusBar();
+    }
+  }
+
+  function processQueue() {
+    updateStatusBar();
+    if (isFetching || queue.length === 0) return;
+    isFetching = true;
+    updateStatusBar();
+
+    const job = queue.shift();
+    queuedKeys.delete(job.key);
+
+    fetchAotyData(job.artist, job.album, job.year)
+      .then((result) => {
+        if (result) {
+          cache[job.key] = result;
+          saveCache();
+          updateRowCells(job.row, job.artist, job.album, result, job.year);
+        } else {
+          updateRowCells(
+            job.row,
+            job.artist,
+            job.album,
+            {
+              url: searchUrl(job.artist, job.album),
+              score: "NR",
+              isSearch: true,
+              failed: true,
+            },
+            job.year
+          );
+        }
+      })
+      .finally(() => {
+        setTimeout(() => {
+          isFetching = false;
+          processQueue();
+        }, 1200);
+      });
+  }
+
+  function updateRowCells(row, artist, album, data, year = "") {
+    const scoreCell = row.querySelector(".tm-aoty-score");
+    const linkCell = row.querySelector(".tm-aoty-link");
+    if (!scoreCell || !linkCell) return;
+
+    if (!data) {
+      scoreCell.textContent = "…";
+      linkCell.innerHTML = `<a href="${searchUrl(artist, album)}" target="_blank" rel="noopener noreferrer">Search</a>`;
+      return;
+    }
+
+    if (data.failed) {
+      scoreCell.innerHTML = `<button type="button" class="tm-aoty-retry" style="background:none;border:none;color:#2b6cb0;cursor:pointer;text-decoration:underline;font-size:0.85em;" title="Retry AOTY lookup">Retry</button>`;
+      linkCell.innerHTML = `<a href="${data.url}" target="_blank" rel="noopener noreferrer">Search</a>`;
+
+      scoreCell.querySelector(".tm-aoty-retry")?.addEventListener("click", () => {
+        const key = makeKey(artist, album, year);
+        delete cache[key];
+        saveCache();
+        enqueueRow(row, artist, album, year);
+        processQueue();
+      });
+      return;
+    }
+
+    scoreCell.textContent = data.score === "—" ? "NR" : data.score;
+    linkCell.innerHTML = `<a href="${data.url}" target="_blank" rel="noopener noreferrer">${
+      data.isSearch ? "Search" : "AOTY"
+    }</a>`;
+  }
+
+  function findTableStructure() {
+    const tables = Array.from(document.querySelectorAll("table"));
+    const table =
+      document.querySelector("table#project-history--generated-albums-table") ||
+      tables.find((t) => {
+        const headers = Array.from(t.querySelectorAll("thead th, tr:first-child th")).map((h) =>
+          cleanLabel(h.textContent).toUpperCase()
+        );
+        return headers.some((h) => h.includes("ALBUM")) && headers.some((h) => h.includes("ARTIST"));
+      }) ||
+      tables.find((t) => t.querySelectorAll("tbody tr").length >= 3) ||
+      null;
+
+    const headerRow =
+      table?.querySelector("thead tr") ||
+      Array.from(document.querySelectorAll("tr, div, section, header")).find((el) => {
+        if (el === document.body) return false;
+        const children = Array.from(el.children);
+        if (children.length < 3 || children.length > 16) return false;
+        const texts = children.map((c) => cleanLabel(c.textContent).toUpperCase());
+        return texts.some((t) => t.includes("ALBUM")) && texts.some((t) => t.includes("ARTIST"));
+      });
+
+    const albumRows = table
+      ? Array.from(table.querySelectorAll("tbody tr")).filter((tr) => {
+          if (tr.classList.contains("notes-row")) return false;
+          if (tr.querySelector("th")) return false;
+          const texts = Array.from(tr.children).map((c) => cleanLabel(c.textContent));
+          return texts.length >= 2;
+        })
+      : [];
+
+    return { table, headerRow, albumRows };
+  }
+
+  function getColumnIndexes(headerRow) {
+    let albumIdx = 1;
+    let artistIdx = 2;
+    if (!headerRow) return { albumIdx, artistIdx };
+
+    Array.from(headerRow.children).forEach((col, idx) => {
+      const label = cleanLabel(col.textContent).toUpperCase();
+      if (label === "ALBUM" || label.includes("ALBUM")) albumIdx = idx;
+      if (label === "ARTIST" || label.includes("ARTIST")) artistIdx = idx;
+    });
+    return { albumIdx, artistIdx };
+  }
+
+  function syncSortIndicators() {
+    if (scoreHeaderEl) {
+      scoreHeaderEl.textContent =
+        sortMode === "desc" ? "SCORE ↓" :
+        sortMode === "asc"  ? "SCORE ↑" : "SCORE ↕";
+    }
+  }
+
+  function ensureInlineHeaders(headerRow, isTable) {
+    if (!headerRow || headerRow.querySelector(".tm-aoty-inline-hdr")) return;
+
+    const tag = isTable ? "th" : "div";
+    const mkHdr = (text, sortable = false) => {
+      const el = document.createElement(tag);
+      el.className = "tm-aoty-inline-hdr";
+      el.textContent = sortable ? `${text} ↕` : text;
+      el.style.textAlign = "center";
+      el.style.verticalAlign = "middle";
+      el.style.fontSize = "11px";
+      el.style.fontWeight = "700";
+      el.style.letterSpacing = "0.05em";
+      el.style.color = "#495057";
+      el.style.minWidth = "64px";
+      el.style.padding = "8px 4px";
+      if (sortable) {
+        el.style.cursor = "pointer";
+        el.style.userSelect = "none";
+        el.title = "Click to sort by AOTY score";
+        el.addEventListener("click", cycleSortMode);
+        scoreHeaderEl = el;
+      }
+      return el;
+    };
+
+    headerRow.appendChild(mkHdr("SCORE", true));
+    headerRow.appendChild(mkHdr("LINK", false));
+    syncSortIndicators();
+  }
+
+  function getNotesRowForAlbumRow(albumRow) {
+    const next = albumRow.nextElementSibling;
+    if (next && next.classList.contains("notes-row")) {
+      return next;
+    }
+    if (albumRow.id) {
+      const suffix = albumRow.id.replace(/^project-history--album-row-/, "");
+      const byId = document.getElementById(`project-history--album-notes-row-${suffix}`);
+      if (byId && byId.classList.contains("notes-row")) return byId;
+    }
+    return null;
+  }
+
+  function parseNumericScore(row) {
+    const txt = row.querySelector(".tm-aoty-score")?.textContent?.trim() || "";
+    const num = parseFloat(txt);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function sortRowsByScore(mode) {
+    const { albumRows } = findTableStructure();
+    if (albumRows.length < 2) return;
+
+    const tbody = albumRows[0].parentElement;
+    if (!tbody) return;
+
+    const pairs = albumRows.map((row, idx) => {
+      if (!originalOrder.has(row)) {
+        originalOrder.set(row, idx);
+      }
+      return {
+        row,
+        notesRow: getNotesRowForAlbumRow(row),
+        origIdx: originalOrder.get(row),
+        score: parseNumericScore(row),
+      };
+    });
+
+    pairs.sort((a, b) => {
+      if (mode === "default") return a.origIdx - b.origIdx;
+      if (a.score === null && b.score === null) return a.origIdx - b.origIdx;
+      if (a.score === null) return 1;
+      if (b.score === null) return -1;
+      return mode === "asc" ? a.score - b.score : b.score - a.score;
+    });
+
+    pairs.forEach(({ row, notesRow }) => {
+      tbody.appendChild(row);
+      if (notesRow && notesRow.parentElement === tbody) {
+        tbody.appendChild(notesRow);
+      }
+    });
+  }
+
+  function cycleSortMode() {
+    if (sortMode === "default") sortMode = "desc";
+    else if (sortMode === "desc") sortMode = "asc";
+    else sortMode = "default";
+
+    sortRowsByScore(sortMode);
+    syncSortIndicators();
+  }
+
+  function ensureStatusBar(table) {
+    const searchInput = document.querySelector("input[placeholder*='Search' i]");
+    let host = searchInput?.parentElement;
+
+    if (!host && table?.parentElement) {
+      host = document.getElementById("tm-aoty-toolbar");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "tm-aoty-toolbar";
+        host.style.display = "flex";
+        host.style.alignItems = "center";
+        host.style.margin = "8px 0";
+        table.parentElement.insertBefore(host, table);
+      }
+    }
+    if (!host) return;
+
+    if (!statusEl || !document.body.contains(statusEl)) {
+      statusEl = document.createElement("span");
+      statusEl.className = "tm-aoty-status";
+      statusEl.style.marginLeft = "12px";
+      statusEl.style.fontSize = "0.85em";
+      statusEl.style.opacity = "0.8";
+      statusEl.style.alignSelf = "center";
+      host.appendChild(statusEl);
+    }
+
+    updateStatusBar();
+  }
+
+  function ensureFooterNote(table) {
+    if (!table) return;
+    if (footerNoteEl && document.body.contains(footerNoteEl)) return;
+
+    footerNoteEl = document.createElement("p");
+    footerNoteEl.className = "tm-aoty-footer-note";
+    footerNoteEl.textContent =
+      "Note: AOTY scores marked NR indicate no user ratings are listed on Album of the Year for that release.";
+    footerNoteEl.style.margin = "12px 0 24px";
+    footerNoteEl.style.fontSize = "0.85em";
+    footerNoteEl.style.color = "#6c757d";
+    footerNoteEl.style.textAlign = "center";
+
+    table.insertAdjacentElement("afterend", footerNoteEl);
+  }
+
+  function enhanceHistory() {
+    try {
+      const { table, headerRow, albumRows } = findTableStructure();
+      ensureStatusBar(table);
+      ensureFooterNote(table);
+      if (albumRows.length === 0) return;
+
+      const isTable = Boolean(table) || headerRow?.tagName === "TR";
+      ensureInlineHeaders(headerRow, isTable);
+      const { albumIdx, artistIdx } = getColumnIndexes(headerRow);
+
+      albumRows.forEach((row) => {
+        if (row.querySelector(".tm-aoty-score")) return;
+
+        const album = getAlbumTitleFromRow(row, albumIdx);
+        const artist = getPrimaryArtistFromRow(row, artistIdx);
+        if (!album || !artist) return;
+
+        const year = extractReleaseYear(row);
+
+        const cellTag = isTable ? "td" : "div";
+        const tdScore = document.createElement(cellTag);
+        tdScore.className = "tm-aoty-score";
+        tdScore.style.textAlign = "center";
+        tdScore.style.fontWeight = "600";
+        tdScore.style.minWidth = "64px";
+
+        const tdLink = document.createElement(cellTag);
+        tdLink.className = "tm-aoty-link";
+        tdLink.style.textAlign = "center";
+        tdLink.style.minWidth = "64px";
+
+        row.appendChild(tdScore);
+        row.appendChild(tdLink);
+
+        enqueueRow(row, artist, album, year);
+      });
+
+      processQueue();
+    } catch (err) {
+      console.error("[1001->AOTY] Error:", err);
+    }
+  }
+
+  let timer = null;
+  const observer = new MutationObserver(() => {
+    clearTimeout(timer);
+    timer = setTimeout(enhanceHistory, 300);
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+  enhanceHistory();
+})();
